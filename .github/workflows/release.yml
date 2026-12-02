@@ -1,0 +1,36 @@
+name: Build and release KiCad integration
+
+on:
+  schedule:
+    - cron: '0 0 * * 0'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'release.mjs'
+      - 'smoke-test.py'
+      - 'globalsign-code-signing-root-r45.pem'
+      - 'patches/**'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: nixbuild/nix-quick-install-action@v36
+
+      - name: Build and publish release
+        run: nix develop -c bun release.mjs
