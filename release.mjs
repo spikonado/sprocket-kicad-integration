@@ -63,7 +63,6 @@ const TAG_PREFIX = 'v';
 // Applied in order. When a patch stops applying because upstream released its fix, delete it.
 const KIPY_PATCHES = [
 	'patches/kipy-cli-env.patch',
-	'patches/kipy-item-results.patch',
 	'patches/kipy-footprint-zone-position.patch'
 ];
 
