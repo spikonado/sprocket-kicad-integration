@@ -1,5 +1,5 @@
 diff --git a/py_router/routing_defaults.py b/py_router/routing_defaults.py
-index 593e444f..9f075f04 100644
+index 74b43b26..6ccdfc41 100644
 --- a/py_router/routing_defaults.py
 +++ b/py_router/routing_defaults.py
 @@ -21,7 +21,7 @@ VIA_DRILL = 0.3  # mm
@@ -8,6 +8,6 @@ index 593e444f..9f075f04 100644
  FAB_TIER = 'auto'        # 'standard' | 'advanced' | 'auto'
 -ESCALATION = 'fab'       # 'off' | 'board' | 'fab'
 +ESCALATION = 'board'     # 'off' | 'board' | 'fab'
-
- # Grid parameters
- GRID_STEP = 0.1  # mm
+ 
+ # The bus step (awx/route_bus.py): its --rounds and --feedback-rounds, read by
+ # its argparse, by autoroute's bus step (which passes them), and by the GUI's

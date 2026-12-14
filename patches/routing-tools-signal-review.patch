@@ -1,11 +1,11 @@
 diff --git a/.claude/skills/review-routed-board/SKILL.md b/.claude/skills/review-routed-board/SKILL.md
-index d084539..ef4961a 100644
+index d0845393..ef4961a4 100644
 --- a/.claude/skills/review-routed-board/SKILL.md
 +++ b/.claude/skills/review-routed-board/SKILL.md
 @@ -327,6 +327,15 @@ from net_queries import diff_pair_copper
  rec = diff_pair_copper(pcb, p_id, n_id)   # coupled_mm, uncoupled_mm, skew_mm, layers_p/_n
  ```
-
+ 
 +`py_tools/signal_review.py` reads the same coupling for every pair route_diff
 +pairs, and also lists signal nets past 1.5x their pad tree or 2 vias, vias in
 +SMD pads, and net names that read as a pair but that route_diff or KiCad does
@@ -19,10 +19,10 @@ index d084539..ef4961a 100644
    route_diff log, `JSON_SUMMARY.uncoupled_diff_pairs` (outcome `uncoupled`)
    lists pairs routed whose shipped copper is not coupled (a coupled run under
 diff --git a/README.md b/README.md
-index db2d9de..a63b63f 100644
+index df7f328e..fea750ef 100644
 --- a/README.md
 +++ b/README.md
-@@ -852,6 +852,7 @@ KiCadRoutingTools/
+@@ -885,6 +885,7 @@ KiCadRoutingTools/
  │   ├── check_assembly.py         # Is a placement buildable?
  │   ├── render_placement.py       # PNG stills of a placement, with its legality
  │   ├── route_review.py           # What to move after a route
@@ -31,7 +31,7 @@ index db2d9de..a63b63f 100644
  │   ├── render_power.py           # A board's power components over its rails
  │   ├── board_score.py            # One score for a board: blocking, then quality
 diff --git a/krt_capabilities.py b/krt_capabilities.py
-index 2f8fefb..3d6de5a 100644
+index 2f8fefb3..3d6de5a2 100644
 --- a/krt_capabilities.py
 +++ b/krt_capabilities.py
 @@ -82,8 +82,9 @@ KNOWN_MODULES = (
@@ -47,12 +47,12 @@ index 2f8fefb..3d6de5a 100644
      # its source, pads by board face, pin-order agreement, partners. An
      # instrument nobody can discover produces no findings.
 diff --git a/py_router/net_queries.py b/py_router/net_queries.py
-index 7a6f6b7..5680a43 100644
+index d69c7aaa..e281975f 100644
 --- a/py_router/net_queries.py
 +++ b/py_router/net_queries.py
-@@ -2469,10 +2469,11 @@ def diff_pair_coupling(pcb_data: PCBData, p_net_id: int, n_net_id: int,
+@@ -2539,10 +2539,11 @@ def diff_pair_coupling(pcb_data: PCBData, p_net_id: int, n_net_id: int,
      nearest N track, exactly as KiCad sums them.
-
+ 
      Returns {'coupled_mm', 'length_p_mm', 'length_n_mm', 'uncoupled_mm',
 -    'coupled_by_layer', 'arc_chords'}. `uncoupled_mm` is KiCad's
 +    'coupled_by_layer', 'gap_by_layer', 'arc_chords'}. `uncoupled_mm` is KiCad's
@@ -63,25 +63,25 @@ index 7a6f6b7..5680a43 100644
 +    length. `arc_chords` counts the pair's tracks parsed from an
      `(arc ...)`: the parser linearises those, and KiCad couples arcs on their
      own path, so a nonzero count means the figures are approximate.
-
-@@ -2520,7 +2521,7 @@ def diff_pair_coupling(pcb_data: PCBData, p_net_id: int, n_net_id: int,
+ 
+@@ -2590,7 +2591,7 @@ def diff_pair_coupling(pcb_data: PCBData, p_net_id: int, n_net_id: int,
          if sq_len(a, b) > 2:
              n_by_layer.setdefault(s.layer, []).append((s, a, b))
-
+ 
 -    coupled, by_layer = 0, {}
 +    coupled, by_layer, gap_area = 0, {}, {}
      for sp in p_tracks:
          pa, pb = _pts(sp)
          if sq_len(pa, pb) <= 2:
-@@ -2549,6 +2550,7 @@ def diff_pair_coupling(pcb_data: PCBData, p_net_id: int, n_net_id: int,
+@@ -2619,6 +2620,7 @@ def diff_pair_coupling(pcb_data: PCBData, p_net_id: int, n_net_id: int,
              length = norm(db[0] - da[0], db[1] - da[1])
              coupled += length
              by_layer[sp.layer] = by_layer.get(sp.layer, 0) + length
 +            gap_area[sp.layer] = gap_area.get(sp.layer, 0) + gap * length
-
+ 
      uuids: Dict[str, int] = {}
      for s in p_tracks + n_tracks:
-@@ -2559,6 +2561,7 @@ def diff_pair_coupling(pcb_data: PCBData, p_net_id: int, n_net_id: int,
+@@ -2629,6 +2631,7 @@ def diff_pair_coupling(pcb_data: PCBData, p_net_id: int, n_net_id: int,
              'length_p_mm': len_p / 1e6, 'length_n_mm': len_n / 1e6,
              'uncoupled_mm': (max(len_p, len_n) - coupled) / 1e6,
              'coupled_by_layer': {k: v / 1e6 for k, v in sorted(by_layer.items())},
@@ -89,7 +89,7 @@ index 7a6f6b7..5680a43 100644
              'layers_p': sorted({s.layer for s in p_tracks}),
              'layers_n': sorted({s.layer for s in n_tracks}),
              'arc_chords': arcs}
-@@ -2673,7 +2676,8 @@ def diff_pair_copper(pcb_data: PCBData, p_net_id: int, n_net_id: int,
+@@ -2743,7 +2746,8 @@ def diff_pair_copper(pcb_data: PCBData, p_net_id: int, n_net_id: int,
      for k, v in list(out.items()):
          if isinstance(v, float):
              out[k] = round(v, 4)
@@ -97,12 +97,12 @@ index 7a6f6b7..5680a43 100644
 +    for k in ('coupled_by_layer', 'gap_by_layer'):
 +        out[k] = {layer: round(v, 4) for layer, v in out[k].items()}
      return out
-
-
-@@ -3720,6 +3724,119 @@ def find_differential_pairs(pcb_data: PCBData, patterns: List[str]) -> Dict[str,
-     return complete_pairs
-
-
+ 
+ 
+@@ -3857,6 +3861,119 @@ def diff_pairs_selected(pcb_data: PCBData, patterns: List[str]) -> Dict[str, Dif
+     return find_differential_pairs(pcb_data, [literal_net_pattern(n) for n in names])
+ 
+ 
 +# A polarity token in a net name's leaf, standing on its own between
 +# separators: the USB D forms (DP/DM/DN, D+/D-, DPLUS/DMINUS) and the bare
 +# P/N. Case-insensitive, so 'clk_p' / 'clk_n' is seen too.
@@ -220,23 +220,23 @@ index 7a6f6b7..5680a43 100644
      pcb_data: PCBData,
      patterns: List[str],
 diff --git a/py_router/route_diff.py b/py_router/route_diff.py
-index b421e07..49f70c2 100644
+index d6c1cf4d..d8f0db60 100644
 --- a/py_router/route_diff.py
 +++ b/py_router/route_diff.py
-@@ -61,7 +61,8 @@ from net_queries import (
-     find_differential_pairs, get_all_unrouted_net_ids, get_chip_pad_positions,
+@@ -62,7 +62,8 @@ from net_queries import (
      compute_mps_net_ordering, find_pad_nearest_to_position,
      expand_net_patterns, matches_diff_pair_patterns,
--    resolve_gnd_net_id, gnd_candidate_names, filter_routable_nets
-+    resolve_gnd_net_id, gnd_candidate_names, filter_routable_nets,
+     resolve_gnd_net_id, gnd_candidate_names, filter_routable_nets,
+-    literal_net_patterns, board_net_names
++    literal_net_patterns, board_net_names,
 +    near_miss_diff_pairs, near_miss_text
  )
  from impedance import calculate_layer_widths_for_impedance, print_impedance_routing_plan
  from pcb_modification import add_route_to_pcb_data, remove_route_from_pcb_data
-@@ -1582,6 +1583,13 @@ def batch_route_diff_pairs(input_file: str, output_file: str, net_names: List[st
-     diff_pairs: Dict[str, DiffPairNet] = find_differential_pairs(pcb_data, net_names)
+@@ -1600,6 +1601,13 @@ def batch_route_diff_pairs(input_file: str, output_file: str, net_names: List[st
+     diff_pairs: Dict[str, DiffPairNet] = find_differential_pairs(pcb_data, _pair_patterns(pcb_data, net_names))
      diff_pair_net_ids = set()  # Net IDs that are part of differential pairs
-
+ 
 +    # A selected net whose name reads as half of a pair the suffix rules do
 +    # not pair is left out below; name the pair and the rename that pairs it.
 +    for miss in near_miss_diff_pairs([n.name for n in pcb_data.nets.values()]):
@@ -249,7 +249,7 @@ index b421e07..49f70c2 100644
      # routing (see the AC-couple pass below). Pure read of pcb_data -- gathers a
 diff --git a/py_tools/signal_review.py b/py_tools/signal_review.py
 new file mode 100644
-index 0000000..7e87881
+index 00000000..7e878811
 --- /dev/null
 +++ b/py_tools/signal_review.py
 @@ -0,0 +1,254 @@
