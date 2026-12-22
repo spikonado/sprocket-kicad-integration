@@ -1,8 +1,8 @@
 // Releases a new KiCad integration version to a GitHub release of this repository. A release holds
-// the newest KiCad nightly that has every platform's build, a patched kipy wheel, patched
-// KiCadRoutingTools archives, requirements.txt, and manifest.json. A new kipy commit,
-// KiCadRoutingTools release, or change to the build/patch files bumps the minor version; a new
-// KiCad nightly alone bumps the patch version.
+// the newest KiCad release or release candidate of KICAD_SERIES that has every platform's build, a
+// patched kipy wheel, patched KiCadRoutingTools archives, requirements.txt, and manifest.json. A new
+// kipy commit, KiCadRoutingTools release, or change to the build/patch files bumps the minor
+// version; a new KiCad build alone bumps the patch version.
 // Needs bun, curl, gh, git, tar, unzip, uv, minisign, osslsigncode, and rcodesign.
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -28,6 +28,10 @@ const REPOSITORY = process.env.GITHUB_REPOSITORY ?? 'spikonado/sprocket-kicad-in
 const INITIAL_VERSION = '0.4.0';
 
 const BUCKET = 'https://kicad-downloads.s3.cern.ch';
+
+// Nightlies change file formats that released KiCad can't read, so files agents write must come
+// from a release series users can install.
+const KICAD_SERIES = '11.0';
 
 const KIPY_REPOSITORY = 'https://gitlab.com/kicad/code/kicad-python';
 
@@ -121,39 +125,42 @@ async function listKeys(prefix) {
 
 async function newestCompleteBuild() {
 	const [linux, windows, macos] = await Promise.all(
-		['appimage/nightly/', 'windows/nightly/', 'osx/nightly/'].map(listKeys)
+		['appimage/stable/', 'windows/stable/', 'osx/stable/'].map(listKeys)
+	);
+
+	// Linux respins of a version append `-N`; the Windows and macOS builds keep the version's name.
+	const appImage = new RegExp(
+		`^appimage/stable/kicad-((${KICAD_SERIES.replace('.', '\\.')}\\.(\\d+)(?:-rc(\\d+))?)(?:-(\\d+))?)-x86_64\\.AppImage\\.tar$`
 	);
 
 	const builds = [...linux]
 		.flatMap((key) => {
-			const match = key.match(
-				/^appimage\/nightly\/kicad-nightly-((\d+\.\d+\.\d+)\.(\d+)\.g([0-9a-f]+))-x86_64\.AppImage\.tar$/
-			);
+			const match = key.match(appImage);
 
 			if (!match) {
 				return [];
 			}
 
-			const [, fileVersion, base, number, commit] = match;
-			const dmg = new RegExp(`^osx/nightly/kicad-unified-universal-\\d{8}-\\d{4}-${commit}\\.dmg$`);
+			const [, fileVersion, version, patch, rc, respin] = match;
 
 			return [
 				{
 					fileVersion,
-					commit,
-					version: `${base}-${number}-g${commit}`,
-					dmg: [...macos].find((candidate) => dmg.test(candidate))
+					version,
+					order: [Number(patch), rc ? Number(rc) : Number.MAX_SAFE_INTEGER, Number(respin ?? 0)],
+					appImage: `appimage/stable/kicad-${fileVersion}-x86_64.AppImage`,
+					exes: ['x86_64', 'arm64'].map((arch) => `windows/stable/kicad-${version}-${arch}.exe`),
+					dmg: `osx/stable/kicad-unified-universal-${version}.dmg`
 				}
 			];
 		})
-		.sort((a, b) => b.fileVersion.localeCompare(a.fileVersion, 'en', { numeric: true }));
+		.sort((a, b) => b.order.map((part, index) => part - a.order[index]).find(Boolean) ?? 0);
 
 	return builds.find(
-		({ fileVersion, dmg }) =>
-			dmg &&
-			linux.has(`appimage/nightly/kicad-nightly-${fileVersion}-x86_64.AppImage.minisig`) &&
-			windows.has(`windows/nightly/kicad-nightly-${fileVersion}-x86_64.exe`) &&
-			windows.has(`windows/nightly/kicad-nightly-${fileVersion}-arm64.exe`)
+		(build) =>
+			linux.has(`${build.appImage}.minisig`) &&
+			build.exes.every((exe) => windows.has(exe)) &&
+			macos.has(build.dmg)
 	);
 }
 
@@ -498,9 +505,9 @@ function nextVersion(pinned, bump) {
 
 function releaseNotes(build, kipyCommit, routingToolsRelease, buildCommit) {
 	return [
-		`Unmodified upstream KiCad nightly builds of commit ${build.commit}, downloaded from ${BUCKET} after checking each platform's signature.`,
+		`Unmodified upstream KiCad ${build.version} builds, downloaded from ${BUCKET} after checking each platform's signature.`,
 		'',
-		`Corresponding source: https://gitlab.com/kicad/code/kicad/-/tree/${build.commit}`,
+		`Corresponding source: https://gitlab.com/kicad/code/kicad/-/tree/${build.version}`,
 		'',
 		`The kicad-python wheel is built from ${KIPY_REPOSITORY}/-/tree/${kipyCommit}, patched with \`patches/kipy-*.patch\` at the commit linked below.`,
 		'',
@@ -516,19 +523,12 @@ async function createRelease(version, tag, notes, build, kipyCommit, routingTool
 	const work = mkdtempSync(join(tmpdir(), 'kicad-'));
 
 	try {
-		const tar = download(
-			`${BUCKET}/appimage/nightly/kicad-nightly-${build.fileVersion}-x86_64.AppImage.tar`,
-			work
-		);
-
-		const signature = download(
-			`${BUCKET}/appimage/nightly/kicad-nightly-${build.fileVersion}-x86_64.AppImage.minisig`,
-			work
-		);
+		const tar = download(`${BUCKET}/${build.appImage}.tar`, work);
+		const signature = download(`${BUCKET}/${build.appImage}.minisig`, work);
 
 		run('tar', ['-xf', tar, '-C', work]);
 		rmSync(tar);
-		const appImage = join(work, `kicad-nightly-${build.fileVersion}-x86_64.AppImage`);
+		const appImage = join(work, basename(build.appImage));
 		verifyAppImage(appImage, signature, build.fileVersion);
 
 		const kipy = buildKipy(work, kipyCommit);
@@ -537,10 +537,7 @@ async function createRelease(version, tag, notes, build, kipyCommit, routingTool
 		const routingTools = await buildRoutingTools(work, routingToolsRelease);
 		smokeTest(work, appImage, kipy, requirements, routingTools['linux-x64']);
 
-		const exes = ['x86_64', 'arm64'].map((arch) =>
-			download(`${BUCKET}/windows/nightly/kicad-nightly-${build.fileVersion}-${arch}.exe`, work)
-		);
-
+		const exes = build.exes.map((exe) => download(`${BUCKET}/${exe}`, work));
 		exes.forEach(verifyExe);
 		const dmg = download(`${BUCKET}/${build.dmg}`, work);
 		await verifyDmg(dmg);
@@ -552,7 +549,7 @@ async function createRelease(version, tag, notes, build, kipyCommit, routingTool
 				{
 					version,
 					buildCommit,
-					kicad: { version: build.version, commit: build.commit },
+					kicad: { version: build.version },
 					platforms: {
 						'darwin-arm64': basename(dmg),
 						'darwin-x64': basename(dmg),
@@ -605,7 +602,7 @@ async function createRelease(version, tag, notes, build, kipyCommit, routingTool
 const build = await newestCompleteBuild();
 
 if (!build) {
-	throw new Error('No KiCad nightly has builds for every platform');
+	throw new Error(`No KiCad ${KICAD_SERIES} release has builds for every platform`);
 }
 
 const kipyCommit = run('git', ['ls-remote', KIPY_REPOSITORY, 'HEAD']).split('\t')[0];
@@ -630,7 +627,7 @@ if (!previous) {
 		previous.kipy.commit !== kipyCommit ||
 		previous.routingTools.version !== routingToolsVersion;
 
-	if (!buildChanged && previous.kicad.version === build.version) {
+	if (!buildChanged && previous.platforms['linux-x64'] === basename(build.appImage)) {
 		console.log(`KiCad integration v${previous.version} is current.`);
 		process.exit(0);
 	}
